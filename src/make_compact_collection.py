@@ -37,10 +37,15 @@ CH_LBL_DY = -4.45
 
 def compact_chart(spec, chord, build_fn):
     """单条带：标题（谱表上方）+ 大谱表 + 中缝和弦名称 + 下方一行带八度音名。
-    与琶音页同名元素同位（bass+8.25 / bass-4.45），版式全书统一。"""
+    与琶音页同名元素同位（bass+8.25 / bass-4.45），版式全书统一。
+    spec 可选键（缺省时与合集 C/G/F 版完全一致）：
+      note_flats  音名集合 → 命中音符符头左侧画提示 ♭（多降号调新手用）
+      title_left  标题改谱表上方左侧对齐的 x 坐标（缺省居中 47.5）
+      x_first     首列 x（缺省 X_FIRST=13；调号占宽多时右移，如 D♭ 用 16.8）"""
     chords = build_fn(chord["tones"])
     n = len(chords)
-    xs = [X_FIRST + i * (X_LAST - X_FIRST) / (n - 1) for i in range(n)]
+    x_first = spec.get("x_first", X_FIRST)
+    xs = [x_first + i * (X_LAST - x_first) / (n - 1) for i in range(n)]
     disp = spec["disp"]
 
     fig = plt.figure(figsize=(12.5, CH_SPAN / 7.5994))
@@ -53,11 +58,12 @@ def compact_chart(spec, chord, build_fn):
     first, last = chords[0][0][0], chords[-1][0][-1]
     lo = "%s%d" % (disp.get(first[0], first[0]), first[1])
     hi = "%s%d" % (disp.get(last[0], last[0]), last[1])
-    ctext(ax, 47.5, CH_TREBLE + 6.2,
+    t_left = spec.get("title_left")
+    ctext(ax, t_left if t_left is not None else 47.5, CH_TREBLE + 6.2,
           "%s 和弦与全部转位（%s %s，%s）· 跨度 %s – %s"
           % (chord["name"], spec["key_name"], chord["roman"], chord["quality"],
              lo, hi),
-          11, bold=True)
+          11, bold=True, ha="left" if t_left is not None else "center")
 
     draw_grand_staff(ax, CH_TREBLE, CH_BASS, final_barline=True,
                      key_sharps=spec.get("sharps", 0),
@@ -66,9 +72,11 @@ def compact_chart(spec, chord, build_fn):
     thr = didx(TREBLE_FROM)
     for x, (notes, inv) in zip(xs, chords):
         if didx(notes[0]) < thr:
-            draw_chord(ax, x, notes, CH_BASS, BASS_BOTTOM_NOTE)
+            draw_chord(ax, x, notes, CH_BASS, BASS_BOTTOM_NOTE,
+                       flat_letters=spec.get("note_flats"))
         else:
-            draw_chord(ax, x, notes, CH_TREBLE, TREBLE_BOTTOM_NOTE)
+            draw_chord(ax, x, notes, CH_TREBLE, TREBLE_BOTTOM_NOTE,
+                       flat_letters=spec.get("note_flats"))
         ctext(ax, x, CH_BASS + CH_SYM_DY, chord["sym"][inv], 10, bold=True)
         ctext(ax, x, CH_BASS + CH_LBL_DY,
               " ".join(disp.get(t[0], t[0]) + str(t[1]) for t in notes),

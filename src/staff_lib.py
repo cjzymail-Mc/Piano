@@ -29,6 +29,16 @@ SHARP = dict(size=32.5, dy=0.333, x=9.2)
 # 降号 ♭（U+266D）：@200pt 高 3.22 线距、宽 1.34；对齐基准是碗肚中心
 # （宽墨迹区中心），位于锚点下方 0.233 线距 -> @32.5pt 为 -0.174。锚点 = 目标线 y - dy。
 FLAT = dict(size=32.5, dy=-0.174, x=9.2)
+# 多降号调号位置（D♭ 大调 5 降）：B♭ E♭ A♭ D♭ G♭ 依次，
+# 高音谱 B4 线 / E5 间 / A4 间 / D5 线 / G4 线；低音谱整体低三度（B2/E3/A2/D3/G2）。
+# 相邻降号水平间距 1.15 线距（字形宽约 1.0 线距 @32.5pt），第 5 个降号右缘约 x=14.3。
+FLAT_YS = dict(treble=(2.0, 3.5, 1.5, 3.0, 1.0), bass=(1.0, 2.5, 0.5, 2.0, 0.0))
+FLAT_DX = 1.15
+# 音符前提示 ♭（调号之外逐音再标，新手用）：碗肚对准符头，中心在符头左侧 1.3 线距。
+# 取 28pt（高约 2.07 线距，墨迹约 y-0.9 ~ y+1.2）：再大就会顶到条带标题带/压到音名行。
+# 音符低于本谱底线 lift_below 线距时（如高音谱下挂加线的 B♭3，y≈谱底-1.5），♭ 的
+# 碗底会压到两谱表中缝的和弦名称带（bass+8.25）——按制谱惯例上抬 lift（约一个间）。
+COURTESY_FLAT = dict(size=28.0, dx=1.3, lift=0.45, lift_below=1.05)
 
 LETTERS = "CDEFGAB"
 
@@ -117,10 +127,12 @@ def draw_note(ax, x, y, bottom_y):
 
 NOTE_SHIFT = 1.08     # 二度音横向错位量（约一个符头宽）
 
-def draw_chord(ax, x, notes, bottom_y, bottom_note):
+def draw_chord(ax, x, notes, bottom_y, bottom_note, flat_letters=None):
     """柱式和弦：符头纵向叠置，整组共用一根符干（离中线最远的音符决定方向）。
     相邻音为二度（<1 线距）时，较高音向符干一侧横向错开，符干从两符头间穿过。
-    （三和弦全是三度叠置，不触发错位，输出与旧版一致）"""
+    （三和弦全是三度叠置，不触发错位，输出与旧版一致）
+    flat_letters：音名集合（如 D♭ 大调 {"B","E","A","D","G"}）时，每个命中音符
+    的符头左侧再画一个提示 ♭（调号之外的逐音冗余标注，新手友好；缺省不画）。"""
     pairs = sorted(((pitch_y(n, bottom_note, bottom_y), n) for n in notes),
                    key=lambda p: p[0])
     ys = [p[0] for p in pairs]
@@ -140,7 +152,13 @@ def draw_chord(ax, x, notes, bottom_y, bottom_note):
         ax.vlines(x - 0.42, min(ys[-1] - 3.4, ys[0] - 0.65), ys[-1],
                   color=INK, lw=STEM_LW, zorder=3)
     for (y, n), sh in zip(pairs, shift):
-        draw_notehead(ax, x + (dx if sh else 0.0), y)
+        hx = x + (dx if sh else 0.0)
+        draw_notehead(ax, hx, y)
+        if flat_letters and n[0] in flat_letters:
+            lift = (COURTESY_FLAT["lift"]
+                    if y < bottom_y - COURTESY_FLAT["lift_below"] else 0.0)
+            draw_flat(ax, hx - COURTESY_FLAT["dx"], y + lift,
+                      size=COURTESY_FLAT["size"])
 
 def draw_brace(ax, x, y_bot, y_top):
     """钢琴谱表左侧的花括号（贝塞尔）"""
@@ -158,20 +176,29 @@ def draw_brace(ax, x, y_bot, y_top):
     ax.add_patch(mpatches.PathPatch(path, facecolor="none", edgecolor=INK,
                                     lw=3.0, capstyle="round", zorder=3))
 
+def draw_flat(ax, x, y, size=None):
+    """单个降号，碗肚中心对准 (x, y)。调号与音符前提示 ♭ 共用；
+    size 缺省为调号尺寸 32.5pt，dy 按字号等比缩放。"""
+    s = FLAT["size"] if size is None else size
+    ax.text(x, y - FLAT["dy"] * s / FLAT["size"], "♭",
+            fontsize=s, fontfamily=MUSIC_FONT,
+            ha="center", va="center", color=INK, zorder=4)
+
 def draw_key_signature(ax, treble_bottom, bass_bottom, n_sharps=0, n_flats=0):
-    """调号（支持 1 个升号 = G 大调 F♯；1 个降号 = F 大调 B♭）。
+    """调号（支持 1 个升号 = G 大调 F♯；最多 5 个降号 = D♭ 大调）。
     F♯：高音谱顶线（F5）、低音谱第 4 线（F3）。
-    B♭：高音谱中线（B4）、低音谱第 2 线（B2，自下而上）。"""
+    降号序 B♭ E♭ A♭ D♭ G♭ 的线/间位置见 FLAT_YS；只有 1 个降号（F 大调 B♭：
+    高音谱中线 B4、低音谱第 2 线 B2）时与旧版逐点一致。"""
     if n_sharps >= 1:
         for y in (treble_bottom + 4, bass_bottom + 3):
             ax.text(SHARP["x"], y - SHARP["dy"], "♯",
                     fontsize=SHARP["size"], fontfamily=MUSIC_FONT,
                     ha="center", va="center", color=INK, zorder=4)
-    if n_flats >= 1:
-        for y in (treble_bottom + 2, bass_bottom + 1):
-            ax.text(FLAT["x"], y - FLAT["dy"], "♭",
-                    fontsize=FLAT["size"], fontfamily=MUSIC_FONT,
-                    ha="center", va="center", color=INK, zorder=4)
+    for i in range(min(n_flats, len(FLAT_YS["treble"]))):
+        x = FLAT["x"] + i * FLAT_DX
+        for y in (treble_bottom + FLAT_YS["treble"][i],
+                  bass_bottom + FLAT_YS["bass"][i]):
+            draw_flat(ax, x, y)
 
 def draw_grand_staff(ax, treble_bottom, bass_bottom, final_barline=False,
                      x0=3.2, x1=92.6, key_sharps=0, key_flats=0):

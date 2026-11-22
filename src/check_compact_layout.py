@@ -20,6 +20,11 @@ from make_compact_collection import (BLK_TR, AR_TITLE_DY, AR_G, AR_COLS,
 HEAD_HW, HEAD_HH = 0.55, 0.55        # 符头半宽/半高（略放大，保守）
 STEM_HW = 0.16                       # 符干半宽（lw 2pt ≈ 0.21u）
 LEDGER_HW, LEDGER_HH = 0.95, 0.10    # 加线半宽/半厚
+# 提示 ♭（staff_lib.COURTESY_FLAT，28pt）：中心在符头左侧 1.3，墨迹约
+# y-0.88 ~ y+1.18（碗肚对准符头），此处取 0.92/1.22 略放大。
+# 音符低于本谱底线 1.05 线距时 ♭ 上抬 0.45（避免压到中缝名称带），与 staff_lib 同步。
+ACC_HW, ACC_UP, ACC_DN, ACC_DX = 0.50, 1.22, 0.92, 1.30
+ACC_LIFT, ACC_LIFT_BELOW = 0.45, 1.05
 MARGIN = 0.05
 
 def text_box(cx, cy, s, pt, ha="center"):
@@ -116,8 +121,9 @@ def inter_block():
         bad.append("底标签越界 %.2f" % (BLK_TR[-1] - AR_G + AR_LBL_DY - 0.45))
     return bad
 
-def chord_ink(notes, bottom_y, bottom_note, x):
-    """柱式和弦墨迹：符头纵叠 + 共用符干 + 二度错位（复刻 staff_lib.draw_chord）。"""
+def chord_ink(notes, bottom_y, bottom_note, x, flat_letters=None):
+    """柱式和弦墨迹：符头纵叠 + 共用符干 + 二度错位 + 可选提示 ♭
+    （复刻 staff_lib.draw_chord）。"""
     pairs = sorted(((bottom_y + (didx(n) - didx(bottom_note)) * 0.5, n)
                     for n in notes), key=lambda p: p[0])
     ys = [p[0] for p in pairs]
@@ -129,9 +135,14 @@ def chord_ink(notes, bottom_y, bottom_note, x):
     up = (y_mid - ys[0]) >= (ys[-1] - y_mid)
     dx = 1.08 if up else -1.08
     ink = []
-    for (y, _n), sh in zip(pairs, shift):
+    for (y, n), sh in zip(pairs, shift):
         hx = x + (dx if sh else 0.0)
         ink.append((hx - HEAD_HW, hx + HEAD_HW, y - HEAD_HH, y + HEAD_HH))
+        if flat_letters and n[0] in flat_letters:
+            cxx = hx - ACC_DX
+            lift = ACC_LIFT if y < bottom_y - ACC_LIFT_BELOW else 0.0
+            ink.append((cxx - ACC_HW, cxx + ACC_HW,
+                        y - ACC_DN + lift, y + ACC_UP + lift))
         top, bot = bottom_y + 4, bottom_y
         if y > top:
             for k in range(1, int(y - top) + 1):
@@ -150,22 +161,30 @@ def chord_ink(notes, bottom_y, bottom_note, x):
     return ink
 
 def check_chart(spec, chord, build_fn):
-    """柱式条带校验：名称带/标签/标题 vs 墨迹，条带上下越界。"""
+    """柱式条带校验：名称带/标签/标题 vs 墨迹（含可选提示 ♭），条带上下越界。
+    标题串与 compact_chart 实际渲染逐字相同；spec 的 title_left / x_first /
+    note_flats 与渲染同源。"""
     from make_compact_collection import CH_SPAN, CH_BASS, CH_TREBLE, CH_SYM_DY, CH_LBL_DY
     bad = []
     chords = build_fn(chord["tones"])
     n = len(chords)
     disp = spec["disp"]
     thr = didx(TREBLE_FROM)
-    ttl = text_box(47.5, CH_TREBLE + 6.2,
-                   "%s 和弦与全部转位（%s %s %s）· 跨度 A1 – F6 ｜ 调号：1 个降号（B♭）"
+    first, last = chords[0][0][0], chords[-1][0][-1]
+    lo = "%s%d" % (disp.get(first[0], first[0]), first[1])
+    hi = "%s%d" % (disp.get(last[0], last[0]), last[1])
+    t_left = spec.get("title_left")
+    ttl = text_box(t_left if t_left is not None else 47.5, CH_TREBLE + 6.2,
+                   "%s 和弦与全部转位（%s %s，%s）· 跨度 %s – %s"
                    % (chord["name"], spec["key_name"], chord["roman"],
-                      chord["quality"]), 11.5)
+                      chord["quality"], lo, hi), 11.5,
+                   ha="left" if t_left is not None else "center")
+    x_first = spec.get("x_first", X_FIRST)
     for i, (notes, inv) in enumerate(chords):
-        x = X_FIRST + i * (X_LAST - X_FIRST) / (n - 1)
+        x = x_first + i * (X_LAST - x_first) / (n - 1)
         by, bn = ((CH_BASS, BASS_BOTTOM_NOTE) if didx(notes[0]) < thr
                   else (CH_TREBLE, TREBLE_BOTTOM_NOTE))
-        ink = chord_ink(notes, by, bn, x)
+        ink = chord_ink(notes, by, bn, x, spec.get("note_flats"))
         tag = "%s[%d] %s" % (chord["name"], i, chord["sym"][inv])
         sym = text_box(x, CH_BASS + CH_SYM_DY, chord["sym"][inv], 11)
         lbl = text_box(x, CH_BASS + CH_LBL_DY,
@@ -184,6 +203,7 @@ def check_chart(spec, chord, build_fn):
     return bad
 
 def main():
+    from make_db_triad_book import DB
     fails = 0
     for spec in KEYS.values():
         for c in spec["chords"]:
@@ -193,11 +213,14 @@ def main():
         for c in chords7:
             fails += len(check(KEYS[k], c, build_sevenths))
             fails += len(check_chart(KEYS[k], c, build_sevenths))
+    for c in DB["chords"]:                 # D♭ 大调三和弦柱式（含提示 ♭ 墨迹）
+        fails += len(check_chart(DB, c, build_triads))
     ib = inter_block()
     fails += len(ib)
     for b in ib:
         print(b)
-    print("checked: 3 keys x (7 triads + 7 sevenths) x 12 positions x (琶音+柱式) + blocks")
+    print("checked: 3 keys x (7 triads + 7 sevenths) x 12 positions x (琶音+柱式) "
+          "+ D♭ 三和弦柱式(含提示♭) + blocks")
     print("FAILURES:", fails)
     return fails
 
