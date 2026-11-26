@@ -1,0 +1,5 @@
+interface:
+  display_name: "钢琴识谱与练习顾问"
+  short_description: "核对具体谱例的和声与低音，把伴奏或移调目标拆成可弹、可核对的练习。"
+policy:
+  allow_implicit_invocation: false
